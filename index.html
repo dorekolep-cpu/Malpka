@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Raj Małp 2.0</title>
+  <style>
+    html,body{
+      margin:0;
+      height:100%;
+      background:linear-gradient(180deg,#fff7c2,#d7f7d6);
+      font-family:Arial, sans-serif;
+      overflow:hidden;
+    }
+    .stage{
+      position:relative;
+      width:100%;
+      height:100vh;
+      overflow:hidden;
+    }
+    .center-msg{
+      position:absolute;
+      left:50%;
+      top:50%;
+      transform:translate(-50%,-50%);
+      text-align:center;
+      z-index:1000;
+      user-select:none;
+      pointer-events:none;
+    }
+    .center-msg h1{font-size:clamp(28px,6vw,64px);margin:0;}
+    .panel{
+      position:absolute;
+      top:10px;
+      left:10px;
+      background:rgba(255,255,255,0.8);
+      border-radius:10px;
+      padding:10px;
+      font-size:14px;
+      z-index:1001;
+    }
+    .scoreboard{
+      position:absolute;
+      top:10px;
+      right:10px;
+      background:rgba(255,255,255,0.8);
+      border-radius:10px;
+      padding:10px;
+      font-size:14px;
+      z-index:1001;
+    }
+    .footer{
+      position:absolute;
+      right:12px;
+      bottom:12px;
+      background:rgba(255,255,255,0.7);
+      padding:8px;
+      border-radius:8px;
+      font-size:12px;
+      z-index:1001;
+    }
+    .monkey,.banana{
+      position:absolute;
+      user-select:none;
+      touch-action:none;
+      cursor:grab;
+      will-change:transform,left,top;
+    }
+    .monkey.grabbed{cursor:grabbing;transform:scale(1.2);}
+    .banana{pointer-events:none;}
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="center-msg">
+      <h1>🐵 Witaj w Raju Małp 2.0 🍌</h1>
+      <p>Rzucaj małpami, zbieraj banany i siej chaos!</p>
+    </div>
+    <div class="panel">
+      <strong>Jak grać:</strong>
+      <ul style="margin:5px 0 0;padding-left:18px;">
+        <li>Chwyć i rzuć małpą (mysz lub palec)</li>
+        <li>Traf w banany, aby zdobyć punkty</li>
+        <li>Im więcej chaosu, tym weselej</li>
+      </ul>
+    </div>
+    <div class="scoreboard" id="scoreboard">Rzuty: 0 | Punkty: 0</div>
+    <div class="footer">Tryb Chaosu włączony ⚡</div>
+    <div id="monkey-container"></div>
+    <div id="banana-container"></div>
+  </div>
+
+  <!-- Dźwięki -->
+  <audio id="sound-throw" src="https://actions.google.com/sounds/v1/cartoon/slide_whistle_to_drum.ogg"></audio>
+  <audio id="sound-banana" src="https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg"></audio>
+  <audio id="sound-chaos" src="https://actions.google.com/sounds/v1/cartoon/clang.ogg"></audio>
+
+  <script>
+    const stage = document.getElementById("stage");
+    const monkeyContainer = document.getElementById("monkey-container");
+    const bananaContainer = document.getElementById("banana-container");
+    const scoreboard = document.getElementById("scoreboard");
+
+    const MONKEY_COUNT = 8;
+    const BANANA_COUNT = 5;
+    const GRAVITY = 0.5;
+    const BOUNCE = 0.7;
+    const DRAG = 0.99;
+
+    let monkeys = [];
+    let bananas = [];
+    let score = 0;
+    let throws = 0;
+    let chaosTimer = 0;
+
+    let stageRect = stage.getBoundingClientRect();
+
+    // Losowa grafika małpy
+    const monkeyImages = [
+      "https://openmoji.org/data/color/svg/1F412.svg",
+      "https://openmoji.org/data/color/svg/1F64A.svg"
+    ];
+
+    // Obrazek banana
+    const bananaImg = "https://openmoji.org/data/color/svg/1F34C.svg";
+
+    // Dźwięki
+    const sndThrow = document.getElementById("sound-throw");
+    const sndBanana = document.getElementById("sound-banana");
+    const sndChaos = document.getElementById("sound-chaos");
+
+    function createMonkey(i){
+      const size = 60 + Math.random()*30;
+      const m = {
+        id:i,
+        x:Math.random()*stageRect.width,
+        y:-100 - Math.random()*200, // start animacja z góry
+        vx:0,vy:0,
+        size,
+        grabbed:false,
+        el:null
+      };
+      const d=document.createElement("img");
+      d.src=monkeyImages[Math.floor(Math.random()*monkeyImages.length)];
+      d.className="monkey";
+      d.style.width=size+"px";
+      d.style.height=size+"px";
+      monkeyContainer.appendChild(d);
+      m.el=d;
+      return m;
+    }
+
+    function createBanana(i){
+      const size=40;
+      const b={
+        id:i,
+        x:Math.random()*stageRect.width,
+        y:Math.random()*stageRect.height/2+50,
+        size,
+        el:null
+      };
+      const d=document.createElement("img");
+      d.src=bananaImg;
+      d.className="banana";
+      d.style.width=size+"px";
+      d.style.height=size+"px";
+      bananaContainer.appendChild(d);
+      b.el=d;
+      return b;
+    }
+
+    function resetGame(){
+      monkeyContainer.innerHTML="";
+      bananaContainer.innerHTML="";
+      monkeys=[];
+      bananas=[];
+      for(let i=0;i<MONKEY_COUNT;i++) monkeys.push(createMonkey(i));
+      for(let i=0;i<BANANA_COUNT;i++) bananas.push(createBanana(i));
+      score=0;
+      throws=0;
+    }
+    resetGame();
+
+    // Drag system
+    let drag={id:null,startX:0,startY:0,lastX:0,lastY:0,startTime:0};
+
+    function getPos(e){
+      const r=stage.getBoundingClientRect();
+      if(e.touches){let t=e.touches[0];return {x:t.clientX-r.left,y:t.clientY-r.top};}
+      else return {x:e.clientX-r.left,y:e.clientY-r.top};
+    }
+
+    function pointerDown(e){
+      const p=getPos(e);
+      for(const m of monkeys){
+        const dx=p.x-m.x,dy=p.y-m.y;
+        if(dx*dx+dy*dy<(m.size/2)**2){
+          drag={id:m.id,startX:p.x,startY:p.y,lastX:p.x,lastY:p.y,startTime:performance.now()};
+          m.grabbed=true;
+          m.vx=0;m.vy=0;
+          m.el.classList.add("grabbed");
+          e.preventDefault();
+          break;
+        }
+      }
+    }
+    function pointerMove(e){
+      if(drag.id===null)return;
+      const p=getPos(e);
+      drag.lastX=p.x;drag.lastY=p.y;
+      const m=monkeys.find(mm=>mm.id===drag.id);
+      if(m){m.x=p.x;m.y=p.y;}
+    }
+    function pointerUp(e){
+      if(drag.id===null)return;
+      const m=monkeys.find(mm=>mm.id===drag.id);
+      if(m){
+        const dt=Math.max(16,performance.now()-drag.startTime);
+        m.vx=(drag.lastX-drag.startX)/dt*30;
+        m.vy=(drag.lastY-drag.startY)/dt*30;
+        m.grabbed=false;
+        m.el.classList.remove("grabbed");
+        sndThrow.currentTime=0;sndThrow.play();
+        throws++;
+      }
+      drag.id=null;
+    }
+
+    stage.addEventListener("mousedown",pointerDown);
+    stage.addEventListener("touchstart",pointerDown,{passive:false});
+    window.addEventListener("mousemove",pointerMove);
+    window.addEventListener("touchmove",pointerMove,{passive:false});
+    window.addEventListener("mouseup",pointerUp);
+    window.addEventListener("touchend",pointerUp);
+
+    // Game loop
+    function loop(){
+      stageRect=stage.getBoundingClientRect();
+      chaosTimer+=1;
+      if(chaosTimer>600){ // co 10s przy 60fps
+        chaosTimer=0;
+        sndChaos.currentTime=0;sndChaos.play();
+        monkeys.forEach(m=>{
+          if(!m.grabbed){
+            m.vx+=(Math.random()-0.5)*20;
+            m.vy+=(Math.random()-0.5)*20;
+          }
+        });
+      }
+
+      monkeys.forEach(m=>{
+        if(!m.grabbed){
+          m.vy+=GRAVITY;
+          m.vx*=DRAG;m.vy*=DRAG;
+          m.x+=m.vx;m.y+=m.vy;
+          if(m.x<m.size/2){m.x=m.size/2;m.vx*=-BOUNCE;}
+          if(m.x>stageRect.width-m.size/2){m.x=stageRect.width-m.size/2;m.vx*=-BOUNCE;}
+          if(m.y>stageRect.height-m.size/2){m.y=stageRect.height-m.size/2;m.vy*=-BOUNCE;}
+        }
+        m.el.style.left=(m.x-m.size/2)+"px";
+        m.el.style.top=(m.y-m.size/2)+"px";
+      });
+
+      bananas.forEach(b=>{
+        b.el.style.left=(b.x-b.size/2)+"px";
+        b.el.style.top=(b.y-b.size/2)+"px";
+      });
+
+      // kolizje z bananami
+      monkeys.forEach(m=>{
+        bananas.forEach(b=>{
+          const dx=m.x-b.x,dy=m.y-b.y;
+          if(Math.abs(dx)<(m.size/2+b.size/2)*0.7 && Math.abs(dy)<(m.size/2+b.size/2)*0.7){
+            score++;
+            sndBanana.currentTime=0;sndBanana.play();
+            // przenieś banana
+            b.x=Math.random()*stageRect.width;
+            b.y=Math.random()*stageRect.height/2+50;
+          }
+        });
+      });
+
+      scoreboard.innerText=`Rzuty: ${throws} | Punkty: ${score}`;
+
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
